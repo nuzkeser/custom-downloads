@@ -1,0 +1,13 @@
+# Build outputs (generated via `npm run build`)
+dist/
+
+# Dependencies & logs
+node_modules/
+npm-debug.log*
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

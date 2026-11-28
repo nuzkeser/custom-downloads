@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Custom Downloads — Settings</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <img src="../assets/icons/icon-48.png" alt="" width="32" height="32" class="brand-icon" />
+          <div>
+            <h1>Custom Downloads</h1>
+            <p class="subtitle">Automatically route downloaded files into subfolders of Downloads</p>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <label class="global-toggle-wrap">
+            <span id="globalToggleLabel" class="toggle-label">Routing Active</span>
+            <span class="switch">
+              <input type="checkbox" id="globalEnabledToggle" checked />
+              <span class="slider"></span>
+            </span>
+          </label>
+          <button id="addRuleBtn" class="btn btn-primary" type="button">+ New Rule</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <nav class="tabs" role="tablist" aria-label="Settings sections">
+        <button class="tab active" role="tab" aria-selected="true" data-tab="rules" type="button">
+          Rules <span id="tabRuleCount" class="tab-count">0</span>
+        </button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="history" type="button">
+          History <span id="tabHistoryCount" class="tab-count">0</span>
+        </button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="settings" type="button">
+          Settings &amp; Backup
+        </button>
+      </nav>
+
+      <!-- RULES TAB -->
+      <section id="panel-rules" class="tab-panel active" role="tabpanel">
+        <div class="card tester-card">
+          <div class="card-head">
+            <div>
+              <h2>Live Rule Tester</h2>
+              <p class="hint">Preview which rule wins and where a download will be saved.</p>
+            </div>
+          </div>
+          <div class="tester-grid">
+            <label class="field">
+              <span>Test Filename</span>
+              <input
+                type="text"
+                id="testFilename"
+                placeholder="e.g. quarterly-invoice.pdf or backup.tar.gz"
+                autocomplete="off"
+              />
+            </label>
+            <label class="field">
+              <span>Test MIME Type (optional)</span>
+              <input
+                type="text"
+                id="testMime"
+                placeholder="e.g. application/pdf or image/webp"
+                autocomplete="off"
+              />
+            </label>
+          </div>
+          <div id="testerResult" class="tester-result muted">
+            Type a filename or MIME type above to test your rules.
+          </div>
+        </div>
+
+        <div class="section-toolbar">
+          <div>
+            <h2>Routing Rules</h2>
+            <p class="hint">
+              Evaluated top to bottom — the <strong>first matching enabled rule</strong> wins. Drag rows or use arrows to reorder.
+            </p>
+          </div>
+          <div class="toolbar-actions">
+            <input
+              type="search"
+              id="ruleSearchInput"
+              class="search-input"
+              placeholder="Filter rules…"
+              aria-label="Filter rules"
+            />
+          </div>
+        </div>
+
+        <div id="rulesList" class="rules-list"></div>
+        <div id="emptyRules" class="empty-card hidden">
+          <p>No rules match your filter (or your rule list is empty).</p>
+          <button id="emptyAddRuleBtn" class="btn btn-primary" type="button">+ Create Rule</button>
+        </div>
+      </section>
+
+      <!-- HISTORY TAB -->
+      <section id="panel-history" class="tab-panel" role="tabpanel">
+        <div class="section-toolbar">
+          <div>
+            <h2>Download Routing History</h2>
+            <p class="hint">Log of recent downloads processed by Custom Downloads.</p>
+          </div>
+          <div class="toolbar-actions">
+            <input
+              type="search"
+              id="historySearchInput"
+              class="search-input"
+              placeholder="Search filename, folder, or rule…"
+            />
+            <select id="historyStatusFilter" class="select-input" aria-label="Filter by status">
+              <option value="all">All Statuses</option>
+              <option value="routed">Routed</option>
+              <option value="skipped">Skipped</option>
+              <option value="error">Error</option>
+            </select>
+            <button id="exportHistoryBtn" class="btn btn-secondary" type="button">Export JSON</button>
+            <button id="clearHistoryBtn" class="btn btn-danger-outline" type="button">Clear</button>
+          </div>
+        </div>
+
+        <div class="card table-card">
+          <table class="history-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Filename</th>
+                <th>Destination</th>
+                <th>Matched Rule</th>
+                <th>Status</th>
+                <th class="col-actions">Action</th>
+              </tr>
+            </thead>
+            <tbody id="historyBody"></tbody>
+          </table>
+          <div id="emptyHistory" class="empty-inline hidden">
+            No history entries recorded yet.
+          </div>
+        </div>
+      </section>
+
+      <!-- SETTINGS & BACKUP TAB -->
+      <section id="panel-settings" class="tab-panel" role="tabpanel">
+        <div class="settings-grid">
+          <div class="card">
+            <h2>General Settings</h2>
+            <form id="settingsForm" class="stack-form">
+              <label class="field">
+                <span>Default Filename Conflict Action</span>
+                <select id="settingConflictAction">
+                  <option value="uniquify">Uniquify — auto-rename (e.g. file (1).pdf)</option>
+                  <option value="overwrite">Overwrite existing file</option>
+                  <option value="prompt">Prompt me each time</option>
+                </select>
+              </label>
+
+              <label class="field">
+                <span>Fallback Folder for Unmatched Files (optional)</span>
+                <input
+                  type="text"
+                  id="settingFallbackFolder"
+                  placeholder="Leave blank to keep in root Downloads/"
+                  autocomplete="off"
+                />
+                <span class="field-help">
+                  Supports tokens: <code>{ext}</code>, <code>{year}</code>, <code>{month}</code>, <code>{day}</code>.
+                </span>
+              </label>
+
+              <label class="checkbox-field">
+                <input type="checkbox" id="settingRecordHistory" checked />
+                <span>Record routed downloads in History log</span>
+              </label>
+
+              <label class="field">
+                <span>Maximum History Entries</span>
+                <input type="number" id="settingMaxHistory" min="10" max="1000" step="10" value="200" />
+              </label>
+
+              <div class="form-footer">
+                <button type="submit" class="btn btn-primary">Save Settings</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="card">
+            <h2>Import &amp; Export Rules (JSON)</h2>
+            <p class="hint">
+              Back up your rules and settings or transfer them between Chromium and Firefox.
+            </p>
+
+            <div class="backup-block">
+              <h3>Export</h3>
+              <button id="exportJsonBtn" class="btn btn-secondary" type="button">
+                Download JSON Backup
+              </button>
+            </div>
+
+            <div class="backup-block">
+              <h3>Import</h3>
+              <div class="import-options">
+                <label class="radio-field">
+                  <input type="radio" name="importMode" value="replace" checked />
+                  <span>Replace existing rules</span>
+                </label>
+                <label class="radio-field">
+                  <input type="radio" name="importMode" value="merge" />
+                  <span>Merge (append to existing rules)</span>
+                </label>
+              </div>
+              <label class="checkbox-field">
+                <input type="checkbox" id="importIncludeSettings" checked />
+                <span>Also import global settings (if included in file)</span>
+              </label>
+              <div class="import-actions">
+                <input type="file" id="importFileInput" accept=".json,application/json" class="hidden" />
+                <button id="importJsonBtn" class="btn btn-secondary" type="button">
+                  Choose JSON File…
+                </button>
+              </div>
+            </div>
+
+            <div class="backup-block danger-zone">
+              <h3>Reset to Preset Defaults</h3>
+              <p class="hint">Restores the starter rules (Images, Documents, Archives, Audio, Video, etc.).</p>
+              <button id="resetDefaultsBtn" class="btn btn-danger-outline" type="button">
+                Reset All Rules &amp; Settings
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card info-card">
+          <h2>Browser Routing Engine &amp; Path Limitations</h2>
+          <p id="engineInfoText" class="hint"></p>
+          <ul class="info-list">
+            <li>
+              All destinations are created as subfolders inside your browser's configured default
+              <strong>Downloads</strong> directory (browser security policy prevents writing directly to arbitrary system paths).
+            </li>
+            <li>
+              Dynamic tokens available in folder paths: <code>{ext}</code>, <code>{year}</code>, <code>{month}</code>, <code>{day}</code>, and <code>{rule}</code>.
+            </li>
+          </ul>
+        </div>
+      </section>
+    </main>
+
+    <!-- ADD / EDIT RULE DIALOG -->
+    <dialog id="ruleDialog" class="modal">
+      <form id="ruleForm" class="modal-content" method="dialog">
+        <div class="modal-head">
+          <h2 id="ruleDialogTitle">New Rule</h2>
+          <button id="closeDialogBtn" type="button" class="icon-btn" aria-label="Close">✕</button>
+        </div>
+
+        <div class="modal-body">
+          <input type="hidden" id="ruleId" />
+
+          <div class="form-row">
+            <label class="field">
+              <span>Rule Name *</span>
+              <input type="text" id="ruleName" placeholder="e.g. Invoices & Receipts" required />
+            </label>
+            <label class="field">
+              <span>Destination Subfolder *</span>
+              <input type="text" id="ruleFolder" placeholder="e.g. Documents/Invoices/{year}" required />
+            </label>
+          </div>
+
+          <div class="token-bar">
+            <span class="token-label">Insert token:</span>
+            <button type="button" class="token-chip" data-token="{ext}">{ext}</button>
+            <button type="button" class="token-chip" data-token="{year}">{year}</button>
+            <button type="button" class="token-chip" data-token="{month}">{month}</button>
+            <button type="button" class="token-chip" data-token="{day}">{day}</button>
+            <button type="button" class="token-chip" data-token="{rule}">{rule}</button>
+            <span id="folderPreview" class="folder-preview">Preview: Downloads/</span>
+          </div>
+
+          <fieldset class="criteria-box">
+            <legend>Matching Conditions (fill at least one)</legend>
+
+            <label class="field">
+              <span>File Extensions</span>
+              <input
+                type="text"
+                id="ruleExtensions"
+                placeholder="e.g. pdf, docx, tar.gz (comma or space separated)"
+              />
+              <span class="field-help">Leading dots are optional; compound extensions like <code>tar.gz</code> are supported.</span>
+            </label>
+
+            <label class="field">
+              <span>MIME Types</span>
+              <input
+                type="text"
+                id="ruleMimeTypes"
+                placeholder="e.g. image/*, application/pdf (comma separated)"
+              />
+              <span class="field-help">Supports wildcards like <code>image/*</code> or <code>video/*</code>.</span>
+            </label>
+
+            <div class="form-row">
+              <label class="field">
+                <span>Filename Pattern (Keyword or Regex)</span>
+                <input
+                  type="text"
+                  id="ruleFilenamePattern"
+                  placeholder="e.g. invoice, receipt  OR  ^report-\d{4}"
+                />
+                <span id="regexValidationMsg" class="field-error hidden"></span>
+              </label>
+
+              <label class="field">
+                <span>Pattern Mode</span>
+                <select id="ruleFilenameMatchType">
+                  <option value="keyword">Keyword / Glob (*, ?)</option>
+                  <option value="regex">Regular Expression (Regex)</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="form-row compact-row">
+              <label class="field">
+                <span>Combine Multiple Conditions</span>
+                <select id="ruleMatchMode">
+                  <option value="any">Match ANY filled condition (OR)</option>
+                  <option value="all">Match ALL filled conditions (AND)</option>
+                </select>
+              </label>
+
+              <label class="field">
+                <span>Conflict Action</span>
+                <select id="ruleConflictAction">
+                  <option value="inherit">Use global default</option>
+                  <option value="uniquify">Uniquify (auto-rename)</option>
+                  <option value="overwrite">Overwrite existing</option>
+                  <option value="prompt">Prompt user</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="checkbox-row">
+              <label class="checkbox-field">
+                <input type="checkbox" id="ruleCaseSensitive" />
+                <span>Case-sensitive filename pattern</span>
+              </label>
+              <label class="checkbox-field">
+                <input type="checkbox" id="ruleEnabled" checked />
+                <span>Rule enabled</span>
+              </label>
+            </div>
+          </fieldset>
+
+          <p id="ruleFormError" class="form-error hidden"></p>
+        </div>
+
+        <div class="modal-footer">
+          <button id="cancelDialogBtn" type="button" class="btn btn-secondary">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Rule</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

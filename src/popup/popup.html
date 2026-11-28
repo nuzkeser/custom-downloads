@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Custom Downloads</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div class="brand">
+        <img src="../assets/icons/icon-32.png" alt="" class="brand-icon" width="24" height="24" />
+        <div>
+          <h1 class="brand-title">Custom Downloads</h1>
+          <p id="statusSubtitle" class="brand-subtitle">Routing active</p>
+        </div>
+      </div>
+      <label class="switch" title="Enable or pause automatic download routing">
+        <input type="checkbox" id="globalToggle" checked />
+        <span class="slider"></span>
+      </label>
+    </header>
+
+    <section class="stats-bar">
+      <div class="stat-pill">
+        <span id="activeRulesCount" class="stat-value">0</span>
+        <span class="stat-label">Active Rules</span>
+      </div>
+      <div class="stat-pill">
+        <span id="routedCount" class="stat-value">0</span>
+        <span class="stat-label">Routed</span>
+      </div>
+      <button id="openOptionsBtn" class="btn btn-primary btn-sm" type="button">
+        Manage Rules
+      </button>
+    </section>
+
+    <section class="quick-add">
+      <button id="toggleQuickAddBtn" class="quick-add-toggle" type="button" aria-expanded="false">
+        <span>+ Quick Add Extension Rule</span>
+        <span class="chevron" aria-hidden="true">▾</span>
+      </button>
+      <form id="quickAddForm" class="quick-add-form hidden">
+        <div class="field-row">
+          <label class="field">
+            <span>Extensions</span>
+            <input
+              type="text"
+              id="quickExt"
+              placeholder="e.g. pdf, epub"
+              required
+              autocomplete="off"
+            />
+          </label>
+          <label class="field">
+            <span>Folder (in Downloads)</span>
+            <input
+              type="text"
+              id="quickFolder"
+              placeholder="e.g. Books"
+              required
+              autocomplete="off"
+            />
+          </label>
+        </div>
+        <div class="quick-add-actions">
+          <span id="quickAddFeedback" class="feedback"></span>
+          <button type="submit" class="btn btn-primary btn-sm">Add Rule</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="recent-section">
+      <div class="section-head">
+        <h2>Recent Routed Downloads</h2>
+        <button id="viewHistoryBtn" class="link-btn" type="button">Full History</button>
+      </div>
+      <ul id="recentList" class="recent-list"></ul>
+      <div id="emptyRecent" class="empty-state hidden">
+        No routed downloads yet. Download a matching file to see it appear here.
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span id="engineBadge" class="engine-badge">Detecting engine…</span>
+    </footer>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

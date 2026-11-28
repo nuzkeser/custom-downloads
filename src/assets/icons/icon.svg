@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6366f1" />
+      <stop offset="100%" stop-color="#4338ca" />
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#bg)" />
+  <!-- Folder silhouette -->
+  <path
+    d="M26 42a8 8 0 0 1 8-8h20l8 9h32a8 8 0 0 1 8 8v38a8 8 0 0 1-8 8H34a8 8 0 0 1-8-8V42z"
+    fill="#ffffff"
+    fill-opacity="0.95"
+  />
+  <!-- Downward download arrow -->
+  <path
+    d="M64 52v26m0 0l-11-11m11 11l11-11"
+    stroke="#4338ca"
+    stroke-width="8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    fill="none"
+  />
+  <rect x="46" y="84" width="36" height="6" rx="3" fill="#4338ca" />
+</svg>
