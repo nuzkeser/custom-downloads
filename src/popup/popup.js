@@ -65,7 +65,7 @@ function renderStatus() {
 }
 
 function renderRecent() {
-  els.recentList.innerHTML = "";
+  els.recentList.replaceChildren();
   const recent = currentHistory.slice(0, 6);
 
   if (recent.length === 0) {

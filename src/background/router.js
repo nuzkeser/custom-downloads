@@ -1,7 +1,7 @@
 /**
  * Core download routing controller supporting both:
  *  - Chromium MV3 (`downloads.onDeterminingFilename`)
- *  - Firefox WebExtensions (`downloads.onCreated` pause -> re-download -> cancel/erase)
+ *  - Firefox WebExtensions (`downloads.onCreated` + `downloads.onChanged` re-routing)
  */
 
 import { detectRoutingEngine, getBrowserApi } from "../shared/browser-api.js";
@@ -13,7 +13,9 @@ import {
   loadConfig,
 } from "../shared/storage.js";
 
-const REDOWNLOAD_GUARD_TTL_MS = 15_000;
+const REDOWNLOAD_GUARD_TTL_MS = 20_000;
+const SESSION_STATE_KEY = "cd_session_router_state";
+const MAX_TRACKED_IDS = 100;
 
 function isHttpUrl(url) {
   if (typeof url !== "string") return false;
@@ -23,6 +25,10 @@ function isHttpUrl(url) {
   } catch {
     return false;
   }
+}
+
+function isDataUrl(url) {
+  return typeof url === "string" && /^data:/i.test(url.trim());
 }
 
 function normalizePathSlashes(value = "") {
@@ -36,9 +42,58 @@ function normalizePathSlashes(value = "") {
 export function createDownloadRouter(api = getBrowserApi()) {
   const engine = detectRoutingEngine(api);
   let cachedConfig = null;
+
+  // In-memory mirrors (also persisted to storage.session so MV3 event-page stop/wake keeps state)
   const ownDownloadIds = new Set();
+  const handledDownloadIds = new Set();
+  const inFlightDownloadIds = new Set();
   // Map<string, number> mapping `${url}::${targetFilename}` -> expiry timestamp
   const pendingRedownloads = new Map();
+  let sessionHydrated = false;
+
+  async function hydrateSessionState() {
+    if (sessionHydrated) return;
+    sessionHydrated = true;
+    const sessionApi = api?.storage?.session;
+    if (!sessionApi?.get) return;
+    try {
+      const data = await sessionApi.get(SESSION_STATE_KEY);
+      const saved = data?.[SESSION_STATE_KEY];
+      if (!saved || typeof saved !== "object") return;
+      for (const id of saved.ownIds || []) ownDownloadIds.add(id);
+      for (const id of saved.handledIds || []) handledDownloadIds.add(id);
+    } catch {
+      // Ignore if storage.session is unavailable
+    }
+  }
+
+  function persistSessionState() {
+    const sessionApi = api?.storage?.session;
+    if (!sessionApi?.set) return;
+    try {
+      const ownIds = Array.from(ownDownloadIds).slice(-MAX_TRACKED_IDS);
+      const handledIds = Array.from(handledDownloadIds).slice(-MAX_TRACKED_IDS);
+      const res = sessionApi.set({
+        [SESSION_STATE_KEY]: { ownIds, handledIds },
+      });
+      if (res && typeof res.catch === "function") res.catch(() => {});
+    } catch {
+      // Non-critical
+    }
+  }
+
+  function markOwnDownload(id) {
+    if (typeof id !== "number") return;
+    ownDownloadIds.add(id);
+    handledDownloadIds.add(id);
+    persistSessionState();
+  }
+
+  function markHandledDownload(id) {
+    if (typeof id !== "number") return;
+    handledDownloadIds.add(id);
+    persistSessionState();
+  }
 
   function prunePendingRedownloads(now = Date.now()) {
     for (const [key, expiresAt] of pendingRedownloads.entries()) {
@@ -106,7 +161,6 @@ export function createDownloadRouter(api = getBrowserApi()) {
             filename: route.targetFilename,
             conflictAction: route.conflictAction,
           });
-          // Fire-and-forget history logging
           recordRouteHistory(config, downloadItem, route);
         } else {
           suggest();
@@ -122,7 +176,6 @@ export function createDownloadRouter(api = getBrowserApi()) {
       return false;
     }
 
-    // Cold service worker wakeup: load config asynchronously and return true
     getConfig()
       .then(applyRoute)
       .catch(() => suggest());
@@ -130,20 +183,55 @@ export function createDownloadRouter(api = getBrowserApi()) {
   }
 
   /**
-   * Firefox handler: `downloads.onCreated`.
-   * Starts a new download into the target subfolder first (without pausing the original,
-   * because Firefox can leave paused downloads stuck when cancel/resume is called on them),
-   * then cancels, cleans up any already-finished duplicate file, and erases the original.
+   * Start a Firefox re-download with container cookieStoreId when applicable,
+   * automatically falling back to default cookie store if Firefox rejects cookieStoreId.
    */
-  async function handleFirefoxCreated(downloadItem) {
+  async function startFirefoxDownload(baseOptions, cookieStoreId) {
+    if (cookieStoreId && cookieStoreId !== "firefox-default") {
+      try {
+        return await api.downloads.download({ ...baseOptions, cookieStoreId });
+      } catch {
+        // Retry without cookieStoreId (e.g., if cookies permission isn't granted)
+      }
+    }
+    return api.downloads.download(baseOptions);
+  }
+
+  /**
+   * Convert a data: URL to an extension-owned object URL so Firefox downloads.download() can save it.
+   */
+  async function dataUrlToObjectUrl(dataUrl) {
+    if (typeof fetch !== "function" || typeof URL?.createObjectURL !== "function") {
+      throw new Error("Blob URL conversion unavailable");
+    }
+    const response = await fetch(dataUrl);
+    const blob = await response.blob();
+    return URL.createObjectURL(blob);
+  }
+
+  /**
+   * Core Firefox routing routine invoked from both `onCreated` and `onChanged`
+   * (some websites only populate `filename` / `mime` asynchronously via Content-Disposition).
+   */
+  async function processFirefoxDownload(downloadItem, { fromChanged = false } = {}) {
     if (!downloadItem || typeof downloadItem.id !== "number") return;
 
-    // 1. Prevent infinite re-download loops
-    if (ownDownloadIds.has(downloadItem.id)) {
-      ownDownloadIds.delete(downloadItem.id);
+    await hydrateSessionState();
+
+    // 1. Prevent infinite re-download loops & duplicate processing
+    if (ownDownloadIds.has(downloadItem.id) || handledDownloadIds.has(downloadItem.id)) {
+      return;
+    }
+    if (inFlightDownloadIds.has(downloadItem.id)) {
       return;
     }
     if (downloadItem.byExtensionId && downloadItem.byExtensionId === api?.runtime?.id) {
+      markOwnDownload(downloadItem.id);
+      return;
+    }
+    // Never re-route an interrupted/failed download
+    if (downloadItem.state === "interrupted") {
+      markHandledDownload(downloadItem.id);
       return;
     }
 
@@ -152,6 +240,7 @@ export function createDownloadRouter(api = getBrowserApi()) {
     for (const key of pendingRedownloads.keys()) {
       if (key.startsWith(`${url}::`)) {
         pendingRedownloads.delete(key);
+        markOwnDownload(downloadItem.id);
         return;
       }
     }
@@ -160,43 +249,64 @@ export function createDownloadRouter(api = getBrowserApi()) {
     if (!config.settings.enabled) return;
 
     const route = resolveDownloadRoute(downloadItem, config.rules, config.settings);
-    if (!route.matched || !route.targetFilename) return;
+    if (!route.matched || !route.targetFilename) {
+      // Do NOT mark handled yet if filename/mime may still arrive in onChanged
+      return;
+    }
 
-    // 2. Skip non-HTTP(S) schemes (Firefox cannot re-download tab-owned blob: or data: URLs)
-    if (!isHttpUrl(url)) {
+    // 2. Avoid re-routing if already targeting the desired subfolder
+    const normalizedExisting = normalizePathSlashes(downloadItem.filename || "");
+    if (normalizedExisting.endsWith(`/${route.targetFilename}`)) {
+      markHandledDownload(downloadItem.id);
+      return;
+    }
+
+    // 3. Determine download URL (HTTP/HTTPS directly, or data: converted to extension Blob URL)
+    const isHttp = isHttpUrl(url);
+    const isData = !isHttp && isDataUrl(url);
+
+    if (!isHttp && !isData) {
+      markHandledDownload(downloadItem.id);
       await recordRouteHistory(config, downloadItem, route, {
         status: "skipped",
-        note: "Firefox cannot re-route blob: or data: downloads automatically.",
+        note: "Firefox cannot re-route tab-owned blob: downloads automatically.",
       });
       return;
     }
 
-    // 3. Avoid re-routing if already targeting the desired subfolder
-    const normalizedExisting = normalizePathSlashes(downloadItem.filename || "");
-    if (normalizedExisting.endsWith(`/${route.targetFilename}`)) {
-      return;
-    }
-
+    inFlightDownloadIds.add(downloadItem.id);
     const guardKey = `${url}::${route.targetFilename}`;
     pendingRedownloads.set(guardKey, Date.now() + REDOWNLOAD_GUARD_TTL_MS);
 
-    const downloadOptions = {
-      url,
-      filename: route.targetFilename,
-      conflictAction: route.conflictAction,
-      saveAs: false,
-    };
-
-    // Only pass `incognito: true` for private windows; omit `cookieStoreId` since it requires
-    // the extra "cookies" permission in Firefox and causes downloads.download() to reject without it.
-    if (downloadItem.incognito === true) {
-      downloadOptions.incognito = true;
-    }
-
+    let createdObjectUrl = null;
     try {
-      const newDownloadId = await api.downloads.download(downloadOptions);
+      const downloadUrl = isData ? (createdObjectUrl = await dataUrlToObjectUrl(url)) : url;
+      if (createdObjectUrl) {
+        pendingRedownloads.set(
+          `${createdObjectUrl}::${route.targetFilename}`,
+          Date.now() + REDOWNLOAD_GUARD_TTL_MS
+        );
+      }
+
+      const downloadOptions = {
+        url: downloadUrl,
+        filename: route.targetFilename,
+        conflictAction: route.conflictAction,
+        saveAs: false,
+      };
+
+      if (downloadItem.incognito === true) {
+        downloadOptions.incognito = true;
+      }
+
+      const newDownloadId = await startFirefoxDownload(
+        downloadOptions,
+        isHttp ? downloadItem.cookieStoreId : null
+      );
+
+      markHandledDownload(downloadItem.id);
       if (typeof newDownloadId === "number") {
-        ownDownloadIds.add(newDownloadId);
+        markOwnDownload(newDownloadId);
       }
 
       // Cancel the original active download (never paused, so Firefox cancels it cleanly)
@@ -211,8 +321,8 @@ export function createDownloadRouter(api = getBrowserApi()) {
       // If the tiny original download already completed before cancel() ran, delete the duplicate file
       try {
         if (api.downloads?.search && api.downloads?.removeFile) {
-          const [latest] = await api.downloads.search({ id: downloadItem.id });
-          if (latest?.state === "complete") {
+          const results = await api.downloads.search({ id: downloadItem.id });
+          if (results?.[0]?.state === "complete") {
             await api.downloads.removeFile(downloadItem.id);
           }
         }
@@ -232,15 +342,61 @@ export function createDownloadRouter(api = getBrowserApi()) {
       await recordRouteHistory(config, downloadItem, route, {
         downloadId: typeof newDownloadId === "number" ? newDownloadId : downloadItem.id,
         status: "routed",
+        note: fromChanged ? "Matched after filename/MIME resolved" : "",
       });
     } catch (err) {
       pendingRedownloads.delete(guardKey);
+      markHandledDownload(downloadItem.id);
       // Original download was never paused, so it continues and finishes normally in Downloads/
       await recordRouteHistory(config, downloadItem, route, {
         downloadId: downloadItem.id,
         status: "error",
         note: `Re-download failed (${err?.message || "unknown error"}); kept original download.`,
       });
+    } finally {
+      inFlightDownloadIds.delete(downloadItem.id);
+      if (createdObjectUrl && typeof URL?.revokeObjectURL === "function") {
+        const timer = setTimeout(() => {
+          try {
+            URL.revokeObjectURL(createdObjectUrl);
+          } catch {
+            // Ignore
+          }
+        }, 60_000);
+        timer?.unref?.();
+      }
+    }
+  }
+
+  async function handleFirefoxCreated(downloadItem) {
+    return processFirefoxDownload(downloadItem, { fromChanged: false });
+  }
+
+  /**
+   * Firefox `downloads.onChanged` handler: catches websites where the real filename
+   * (Content-Disposition) or MIME type arrives after `onCreated`.
+   */
+  async function handleFirefoxChanged(delta) {
+    if (!delta || typeof delta.id !== "number") return;
+    if (!delta.filename?.current && !delta.mime?.current) return;
+
+    await hydrateSessionState();
+    if (
+      ownDownloadIds.has(delta.id) ||
+      handledDownloadIds.has(delta.id) ||
+      inFlightDownloadIds.has(delta.id)
+    ) {
+      return;
+    }
+
+    if (!api.downloads?.search) return;
+    try {
+      const results = await api.downloads.search({ id: delta.id });
+      const item = results?.[0];
+      if (!item || item.state === "interrupted") return;
+      await processFirefoxDownload(item, { fromChanged: true });
+    } catch {
+      // Ignore search failures
     }
   }
 
@@ -268,20 +424,12 @@ export function createDownloadRouter(api = getBrowserApi()) {
   }
 
   /**
-   * Attach all browser event listeners.
+   * Attach all browser event listeners SYNCHRONOUSLY at top level
+   * (critical for MV3 service worker and Firefox event-page wakeups).
    */
   function start() {
     if (!api) return;
 
-    // Hydrate cache and initialize defaults
-    initializeStorage(api)
-      .then((config) => {
-        cachedConfig = config;
-        return updateBadge(config.settings.enabled);
-      })
-      .catch(() => {});
-
-    // Keep cache and badge synchronized when storage changes
     if (api.storage?.onChanged) {
       api.storage.onChanged.addListener((changes, areaName) => {
         if (areaName !== "local") return;
@@ -317,7 +465,20 @@ export function createDownloadRouter(api = getBrowserApi()) {
       api.downloads.onCreated.addListener((item) => {
         handleFirefoxCreated(item).catch(() => {});
       });
+      if (api.downloads?.onChanged) {
+        api.downloads.onChanged.addListener((delta) => {
+          handleFirefoxChanged(delta).catch(() => {});
+        });
+      }
     }
+
+    // Hydrate cache and initialize defaults asynchronously (after listeners are bound)
+    initializeStorage(api)
+      .then((config) => {
+        cachedConfig = config;
+        return updateBadge(config.settings.enabled);
+      })
+      .catch(() => {});
   }
 
   return {
@@ -326,6 +487,7 @@ export function createDownloadRouter(api = getBrowserApi()) {
     getConfig,
     handleDeterminingFilename,
     handleFirefoxCreated,
+    handleFirefoxChanged,
     handleMessage,
     _clearCache() {
       cachedConfig = null;

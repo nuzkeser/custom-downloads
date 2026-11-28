@@ -241,4 +241,154 @@ describe("Firefox download router", () => {
     assert.equal(history[0].status, "error");
     assert.match(history[0].note, /kept original download/);
   });
+
+  it("routes downloads via onChanged when filename or MIME arrives late (Content-Disposition)", async () => {
+    const storage = createStorageMock();
+    const calls = [];
+    const itemsById = new Map();
+
+    const api = {
+      runtime: { id: "firefox-ext" },
+      storage,
+      downloads: {
+        onCreated: { addListener() {} },
+        onChanged: { addListener() {} },
+        async search({ id }) {
+          return itemsById.has(id) ? [itemsById.get(id)] : [];
+        },
+        async download(opts) {
+          calls.push(["download", opts]);
+          return 301;
+        },
+        async cancel(id) {
+          calls.push(["cancel", id]);
+        },
+        async erase(query) {
+          calls.push(["erase", query]);
+        },
+      },
+    };
+
+    await initializeStorage(api);
+    const router = createDownloadRouter(api);
+
+    // 1. Initially onCreated fires with an extensionless API URL and empty filename/mime
+    const initialItem = {
+      id: 77,
+      filename: "",
+      mime: "",
+      url: "https://portal.example.com/api/export?id=999",
+      state: "in_progress",
+      cookieStoreId: "firefox-container-2",
+    };
+    itemsById.set(77, initialItem);
+    await router.handleFirefoxCreated(initialItem);
+    assert.equal(calls.length, 0);
+
+    // 2. Later onChanged delivers the resolved Content-Disposition filename
+    const updatedItem = {
+      ...initialItem,
+      filename: "/home/user/Downloads/statement-nov.pdf",
+      mime: "application/pdf",
+    };
+    itemsById.set(77, updatedItem);
+    await router.handleFirefoxChanged({
+      id: 77,
+      filename: { previous: "", current: updatedItem.filename },
+    });
+
+    assert.equal(calls[0][0], "download");
+    assert.equal(calls[0][1].filename, "Documents/statement-nov.pdf");
+    assert.equal(calls[0][1].cookieStoreId, "firefox-container-2");
+    assert.deepEqual(calls[1], ["cancel", 77]);
+    assert.deepEqual(calls[2], ["erase", { id: 77 }]);
+  });
+
+  it("persists ownDownloadIds across event-page restarts via storage.session", async () => {
+    const storage = createStorageMock();
+    const sessionStore = {};
+    storage.session = {
+      async get(key) {
+        return key in sessionStore ? { [key]: structuredClone(sessionStore[key]) } : {};
+      },
+      async set(obj) {
+        Object.assign(sessionStore, structuredClone(obj));
+      },
+    };
+
+    const calls = [];
+    const api = {
+      runtime: { id: "firefox-ext" },
+      storage,
+      downloads: {
+        onCreated: { addListener() {} },
+        async download(opts) {
+          calls.push(["download", opts.filename]);
+          return 404;
+        },
+        async cancel() {},
+        async erase() {},
+      },
+    };
+
+    await initializeStorage(api);
+    const router1 = createDownloadRouter(api);
+    await router1.handleFirefoxCreated({
+      id: 88,
+      filename: "/home/user/Downloads/pic.png",
+      mime: "image/png",
+      url: "https://example.com/pic.png",
+    });
+    assert.equal(calls.length, 1);
+
+    // Simulate Firefox stopping and restarting the event page with a brand-new router instance
+    const router2 = createDownloadRouter(api);
+    await router2.handleFirefoxCreated({
+      id: 404,
+      filename: "/home/user/Downloads/Images/pic.png",
+      mime: "image/png",
+      url: "https://example.com/pic.png",
+    });
+    // Must recognize ID 404 from storage.session and NOT loop!
+    assert.equal(calls.length, 1);
+  });
+
+  it("routes data: URL downloads in Firefox by converting them to an extension Blob URL", async () => {
+    const storage = createStorageMock();
+    const calls = [];
+
+    const api = {
+      runtime: { id: "firefox-ext" },
+      storage,
+      downloads: {
+        onCreated: { addListener() {} },
+        async download(opts) {
+          calls.push(["download", opts]);
+          return 505;
+        },
+        async cancel(id) {
+          calls.push(["cancel", id]);
+        },
+        async erase(query) {
+          calls.push(["erase", query]);
+        },
+      },
+    };
+
+    await initializeStorage(api);
+    const router = createDownloadRouter(api);
+
+    await router.handleFirefoxCreated({
+      id: 91,
+      filename: "/home/user/Downloads/export.csv",
+      mime: "text/csv",
+      url: "data:text/csv;charset=utf-8,a,b%0A1,2",
+    });
+
+    assert.equal(calls[0][0], "download");
+    assert.equal(calls[0][1].filename, "Documents/export.csv");
+    assert.match(calls[0][1].url, /^blob:/);
+    assert.deepEqual(calls[1], ["cancel", 91]);
+    assert.deepEqual(calls[2], ["erase", { id: 91 }]);
+  });
 });

@@ -3,10 +3,9 @@
   "name": "Custom Downloads",
   "version": "1.0.0",
   "description": "Automatically route downloaded files into custom subfolders by file extension, MIME type, or filename keyword/regex.",
-  "permissions": ["downloads", "storage"],
+  "permissions": ["downloads", "storage", "cookies"],
   "background": {
-    "scripts": ["background/service-worker.js"],
-    "type": "module"
+    "scripts": ["background/service-worker.js"]
   },
   "action": {
     "default_title": "Custom Downloads",
@@ -30,8 +29,11 @@
   },
   "browser_specific_settings": {
     "gecko": {
-      "id": "custom-downloads@local.extension",
-      "strict_min_version": "109.0"
+      "id": "custom-downloads@nuzkeser.github.io",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
     }
   }
 }

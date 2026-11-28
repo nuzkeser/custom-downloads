@@ -177,7 +177,7 @@ function renderTester() {
     testSettings
   );
 
-  els.testerResult.innerHTML = "";
+  els.testerResult.replaceChildren();
 
   if (route.matched && route.targetFilename) {
     els.testerResult.className = "tester-result matched";
@@ -213,7 +213,7 @@ function createChip(text, extraClass = "") {
 }
 
 function renderRules() {
-  els.rulesList.innerHTML = "";
+  els.rulesList.replaceChildren();
   const query = state.ruleFilter.trim().toLowerCase();
 
   const indexed = state.rules
@@ -423,7 +423,7 @@ async function reorderRule(fromIndex, toIndex) {
 }
 
 function renderHistory() {
-  els.historyBody.innerHTML = "";
+  els.historyBody.replaceChildren();
   const query = state.historyFilter.trim().toLowerCase();
   const statusFilter = state.historyStatus;
 
